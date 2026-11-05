@@ -138,8 +138,12 @@ class LDAP_ED_Admin {
 			$clean['per_page']      = absint( $input['per_page'] ?? 20 );
 			$clean['enable_search'] = isset( $input['enable_search'] ) ? '1' : '0';
 
-			$ext_attr                = sanitize_text_field( $input['extension_attr'] ?? 'ipPhone' );
-			$clean['extension_attr'] = '' !== $ext_attr ? $ext_attr : 'ipPhone';
+			$attr_fields                 = ldap_ed_sanitize_attr_fields( $input, $existing );
+			$clean['attr_map']           = $attr_fields['attr_map'];
+			$clean['filter_object_class'] = $attr_fields['filter_object_class'];
+			$clean['filter_disabled']    = $attr_fields['filter_disabled'];
+			// Superseded by attr_map['extension'] (1.5.0).
+			unset( $clean['extension_attr'] );
 
 			$allowed_department_orders = array( 'alpha', 'count_desc' );
 			$raw_department_order      = sanitize_text_field( $input['department_order'] ?? 'alpha' );
@@ -155,13 +159,16 @@ class LDAP_ED_Admin {
 
 			$clean['cache_ttl'] = absint( $input['cache_ttl'] ?? 60 );
 
-			$display_changed = ( $existing['extension_attr'] ?? '' ) !== $clean['extension_attr'];
+			// Any attribute or filter change alters what is requested from LDAP.
+			$display_changed = ldap_ed_resolve_attr_map( $existing ) !== $clean['attr_map']
+				|| ( $existing['filter_object_class'] ?? LDAP_ED_DEFAULT_OBJECT_CLASS ) !== $clean['filter_object_class']
+				|| ( $existing['filter_disabled'] ?? LDAP_ED_DEFAULT_DISABLED_FILTER ) !== $clean['filter_disabled'];
 		}
 
 		// Cache purge is scoped to what actually changed: Connection and Employees affect what
 		// gets fetched from (or filtered out of) LDAP, so they always purge. Display only
-		// changes how already-cached data is rendered — purge only when extension_attr changed,
-		// since that's the one Display field that changes which LDAP attribute gets read.
+		// changes how already-cached data is rendered — purge only when an attribute mapping or
+		// filter attribute changed, since those change what gets read from LDAP.
 		if ( '' === $tab || 'connection' === $tab || 'employees' === $tab || $display_changed ) {
 			( new LDAP_ED_Cache() )->purge();
 		}
@@ -438,6 +445,17 @@ class LDAP_ED_Admin {
 			esc_html__( 'Exclude disabled accounts', 'ldap-staff-directory' ),
 			esc_html__( 'Only applies to Active Directory. Leave unchecked if your server is OpenLDAP or another type.', 'ldap-staff-directory' )
 		);
+
+		$settings = get_option( LDAP_ED_OPTION_KEY, array() );
+		if (
+			'1' === (string) $this->get_option( 'exclude_disabled', '0' ) &&
+			LDAP_ED_DEFAULT_DISABLED_FILTER === ( $settings['filter_disabled'] ?? LDAP_ED_DEFAULT_DISABLED_FILTER )
+		) {
+			printf(
+				'<p class="ldap-ed-attr-warning" role="status">%s</p>',
+				esc_html__( 'This option uses the Active Directory attribute userAccountControl. On OpenLDAP and similar servers that attribute does not exist, so it may have no effect. You can change or clear the filter under Fields → Advanced settings.', 'ldap-staff-directory' )
+			);
+		}
 	}
 
 	/**
@@ -509,24 +527,19 @@ class LDAP_ED_Admin {
 		);
 	}
 
-	public function render_field_extension_attr() {
-		printf(
-			'<label for="ldap_ed_extension_attr" class="ldap-ed-extension-block__label">%1$s</label><input type="text" id="ldap_ed_extension_attr" name="%2$s[extension_attr]" value="%3$s" class="regular-text" placeholder="ipPhone"><p class="description">%4$s</p>',
-			esc_html__( 'LDAP extension attribute', 'ldap-staff-directory' ),
-			esc_attr( LDAP_ED_OPTION_KEY ),
-			esc_attr( $this->get_option( 'extension_attr', 'ipPhone' ) ),
-			esc_html__( 'Use ipPhone for Active Directory / IP-PBX systems, or enter the attribute name if your server uses a different schema. If you\'re not sure, ask whoever manages your LDAP server.', 'ldap-staff-directory' )
-		);
-	}
-
 	/**
-	 * Renders the "fields to show" checkboxes and, nested right below, the Extension Attribute
-	 * input — visible only when the "Extension" checkbox is checked (JS-driven; PHP renders it
-	 * present-but-hidden so it still submits/serializes when the admin has it checked).
+	 * Renders the "fields to show" checkboxes with, right below each one, the LDAP attribute
+	 * name that feeds it. Extension's input is revealed only while its checkbox is checked
+	 * (JS-driven; PHP renders it present-but-hidden so it still submits). The other inputs are
+	 * always visible: email and department also drive the search filters, and name/title/phone
+	 * are cheap to leave in view.
 	 */
 	public function render_field_fields() {
-		$saved = $this->get_option( 'fields', array( 'name', 'email', 'title', 'department' ) );
-		$items = array(
+		$saved    = $this->get_option( 'fields', array( 'name', 'email', 'title', 'department' ) );
+		$settings = get_option( LDAP_ED_OPTION_KEY, array() );
+		$attr_map = ldap_ed_resolve_attr_map( is_array( $settings ) ? $settings : array() );
+		$defaults = ldap_ed_default_attr_map();
+		$items    = array(
 			'name'       => __( 'Full Name', 'ldap-staff-directory' ),
 			'email'      => __( 'Email', 'ldap-staff-directory' ),
 			'title'      => __( 'Job Title', 'ldap-staff-directory' ),
@@ -535,29 +548,91 @@ class LDAP_ED_Admin {
 			'extension'  => __( 'Extension', 'ldap-staff-directory' ),
 		);
 
+		$templates = array(
+			'ad'       => array(
+				'label'  => __( 'Active Directory', 'ldap-staff-directory' ),
+				'values' => $defaults,
+				'object' => LDAP_ED_DEFAULT_OBJECT_CLASS,
+				'filter' => LDAP_ED_DEFAULT_DISABLED_FILTER,
+			),
+			'openldap' => array(
+				'label'  => __( 'OpenLDAP', 'ldap-staff-directory' ),
+				'values' => array(
+					'name'       => 'cn',
+					'email'      => 'mail',
+					'title'      => 'title',
+					'department' => 'departmentNumber',
+					'phone'      => 'telephoneNumber',
+					'extension'  => 'ipPhone',
+				),
+				'object' => 'inetOrgPerson',
+				'filter' => '',
+			),
+		);
+
+		printf( '<div class="ldap-ed-attr-templates" role="group" aria-label="%s">', esc_attr__( 'Attribute templates', 'ldap-staff-directory' ) );
+		printf( '<span class="ldap-ed-attr-templates__label">%s</span>', esc_html__( 'Fill attribute names for:', 'ldap-staff-directory' ) );
+		foreach ( $templates as $template_key => $template ) {
+			printf(
+				'<button type="button" class="button button-small ldap-ed-attr-template" data-template="%1$s" data-values="%2$s" data-object-class="%3$s" data-disabled-filter="%4$s">%5$s</button>',
+				esc_attr( $template_key ),
+				esc_attr( wp_json_encode( $template['values'] ) ),
+				esc_attr( $template['object'] ),
+				esc_attr( $template['filter'] ),
+				esc_html( $template['label'] )
+			);
+		}
+		printf( '</div>' );
+
 		printf( '<div class="ldap-ed-fields-row">' );
 		foreach ( $items as $key => $label ) {
+			$hide_attr = ( 'extension' === $key && ! in_array( 'extension', (array) $saved, true ) );
 			printf(
-				'<label class="ldap-ed-field-checkbox"><input type="checkbox" class="ldap-ed-field-checkbox__input" data-field="%2$s" name="%1$s[fields][]" value="%2$s" %3$s> %4$s</label>',
+				'<div class="ldap-ed-field-cell"><label class="ldap-ed-field-checkbox"><input type="checkbox" class="ldap-ed-field-checkbox__input" data-field="%2$s" name="%1$s[fields][]" value="%2$s" %3$s> %4$s</label>',
 				esc_attr( LDAP_ED_OPTION_KEY ),
 				esc_attr( $key ),
 				checked( in_array( $key, (array) $saved, true ), true, false ),
 				esc_html( $label )
 			);
+			printf(
+				'<div class="ldap-ed-field-cell__attr" data-attr-for="%1$s"%2$s><label class="screen-reader-text" for="ldap_ed_attr_%1$s">%3$s</label><input type="text" id="ldap_ed_attr_%1$s" name="%4$s[attr_map][%1$s]" value="%5$s" class="regular-text ldap-ed-attr-input" placeholder="%6$s" autocapitalize="off" autocomplete="off" spellcheck="false"></div></div>',
+				esc_attr( $key ),
+				$hide_attr ? ' hidden' : '',
+				/* translators: %s: field name, e.g. Email */
+				esc_html( sprintf( __( 'LDAP attribute for %s', 'ldap-staff-directory' ), $label ) ),
+				esc_attr( LDAP_ED_OPTION_KEY ),
+				esc_attr( $attr_map[ $key ] ),
+				esc_attr( $defaults[ $key ] )
+			);
 		}
 		printf( '</div>' );
+		printf(
+			'<p class="description">%s</p>',
+			esc_html__( 'The box under each field is the LDAP attribute it is read from. The defaults suit Active Directory; for OpenLDAP use the template above. The attribute name is not case-sensitive. If you are not sure, ask whoever manages your LDAP server.', 'ldap-staff-directory' )
+		);
+	}
 
-		$extension_active = in_array( 'extension', (array) $saved, true );
+	/** Advanced filter attributes (Fields tab → Advanced settings). */
+	public function render_field_filter_object_class() {
+		$settings = get_option( LDAP_ED_OPTION_KEY, array() );
 		printf(
-			'<div class="ldap-ed-extension-block" id="ldap-ed-extension-block"%s>',
-			$extension_active ? '' : ' hidden'
+			'<input type="text" id="ldap_ed_filter_object_class" name="%1$s[filter_object_class]" value="%2$s" class="regular-text" placeholder="%3$s" autocapitalize="off" autocomplete="off" spellcheck="false"><p class="description">%4$s</p>',
+			esc_attr( LDAP_ED_OPTION_KEY ),
+			esc_attr( $settings['filter_object_class'] ?? LDAP_ED_DEFAULT_OBJECT_CLASS ),
+			esc_attr( LDAP_ED_DEFAULT_OBJECT_CLASS ),
+			esc_html__( 'Only entries of this objectClass are listed. Use inetOrgPerson for most OpenLDAP servers.', 'ldap-staff-directory' )
 		);
+	}
+
+	public function render_field_filter_disabled() {
+		$settings = get_option( LDAP_ED_OPTION_KEY, array() );
 		printf(
-			'<p class="ldap-ed-extension-block__hint">%s</p>',
-			esc_html__( 'Shown because you checked "Extension" above.', 'ldap-staff-directory' )
+			'<input type="text" id="ldap_ed_filter_disabled" name="%1$s[filter_disabled]" value="%2$s" class="regular-text" placeholder="%3$s" autocapitalize="off" autocomplete="off" spellcheck="false"><p class="description">%4$s</p>',
+			esc_attr( LDAP_ED_OPTION_KEY ),
+			esc_attr( $settings['filter_disabled'] ?? LDAP_ED_DEFAULT_DISABLED_FILTER ),
+			esc_attr( LDAP_ED_DEFAULT_DISABLED_FILTER ),
+			esc_html__( 'Filter clause that identifies a disabled account, used by "Exclude disabled accounts". The default is for Active Directory; leave it empty if your server has no such attribute (e.g. OpenLDAP).', 'ldap-staff-directory' )
 		);
-		$this->render_field_extension_attr();
-		printf( '</div>' );
 	}
 
 	public function render_field_per_page() {

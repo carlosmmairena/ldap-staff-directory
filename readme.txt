@@ -4,7 +4,7 @@ Tags:              ldap, directory, wpbeaverbuilder, staff, elementor
 Requires at least: 5.8
 Tested up to:      7.1
 Requires PHP:      7.4
-Stable tag:        1.4.0
+Stable tag:        1.5.0
 License:           GPLv2 or later
 License URI:       https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -89,6 +89,12 @@ Starting in 1.3.0, the public directory browses department-first: visitors see a
 4. Beaver Builder module tabs
 
 == Changelog ==
+
+= 1.5.0 =
+* Feature: The LDAP attribute behind each field (name, email, job title, department, phone, extension) is now configurable under **Settings → LDAP Directory → Fields**, with one-click Active Directory / OpenLDAP templates, for compatibility with OpenLDAP and similar servers. Defaults are unchanged.
+* Feature: **Advanced settings** on the Fields tab lets you set the person objectClass and the disabled-account filter. Leave the filter empty on servers without `userAccountControl`.
+* Change: The former "Extension attribute" setting is now part of the attribute mapping; existing values are kept.
+* Security: Attribute names are validated before being used in LDAP search filters.
 
 = 1.4.0 =
 * Feature: New **Employee order** setting under **Settings → LDAP Directory → Fields** lets you choose how employee cards are ordered within a department: by name or job title, ascending or descending. Ties on job title (including employees with no title) are always broken by name (A–Z).

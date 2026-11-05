@@ -1,37 +1,43 @@
-## ADDED Requirements
+## Purpose
+Permitir mostrar y buscar la extensión telefónica de cada empleado, leída de un atributo LDAP configurable.
+
+## Requirements
 
 ### Requirement: Extension attribute setting
-El sistema SHALL permitir al administrador configurar el nombre del atributo LDAP del que se leerá la extensión telefónica. El setting `extension_attr` SHALL residir en la pestaña "Campos" del admin y tener como valor por defecto `ipPhone`. El valor SHALL sanitizarse con `sanitize_text_field()`. El campo de ayuda SHALL indicar que el case del nombre del atributo es indiferente. A diferencia del comportamiento anterior (campo siempre visible dentro de "Configuración avanzada"), el campo SHALL revelarse únicamente cuando el checkbox "Extensión" está marcado dentro de "Campos a mostrar", y SHALL permanecer oculto (sin renderizarse como input editable) cuando ese checkbox no está marcado.
+El sistema SHALL permitir al administrador configurar el nombre del atributo LDAP del que se leerá la extensión telefónica como parte del mapeo de atributos por campo (clave `extension`). El valor por defecto SHALL ser `ipPhone` y SHALL validarse con la regla estricta de nombres de atributo. Para instalaciones con `extension_attr` guardado y sin mapeo nuevo, el sistema SHALL usar el valor legado como atributo de `extension` hasta el siguiente guardado de la pestaña Campos. El input SHALL revelarse únicamente cuando el checkbox "Extensión" está marcado y SHALL conservar su valor aunque esté oculto.
 
 #### Scenario: Admin guarda atributo por defecto
-- **WHEN** el admin accede por primera vez a la pestaña Campos sin haber configurado `extension_attr`
-- **THEN** el campo, una vez revelado, muestra el valor `ipPhone` como placeholder o valor por defecto
+- **WHEN** el admin accede por primera vez a la pestaña Campos sin haber configurado la extensión
+- **THEN** el input, una vez revelado, muestra `ipPhone`
 
 #### Scenario: Admin guarda atributo custom
-- **WHEN** el admin escribe `extensionAttribute1` en el campo Extension attribute y guarda
-- **THEN** el plugin usa `extensionAttribute1` como atributo LDAP en las búsquedas subsiguientes
+- **WHEN** el admin escribe `extensionAttribute1` y guarda
+- **THEN** el plugin usa `extensionAttribute1` en las búsquedas subsiguientes
 
 #### Scenario: Admin guarda atributo vacío
-- **WHEN** el admin borra el valor del campo Extension attribute y guarda
-- **THEN** el sistema usa el fallback `ipPhone` como valor efectivo del atributo
+- **WHEN** el admin borra el valor y guarda
+- **THEN** el sistema usa `ipPhone`
+
+#### Scenario: Compatibilidad con extension_attr legado
+- **GIVEN** un sitio con `extension_attr = extensionAttribute1` y sin mapeo guardado
+- **WHEN** se ejecuta una búsqueda
+- **THEN** la extensión se lee de `extensionAttribute1`
 
 #### Scenario: Purge de caché al cambiar atributo
-- **WHEN** el admin guarda un nuevo valor de `extension_attr`
-- **THEN** la caché LDAP se purga (transient + stale) para que los datos reflejen el nuevo atributo
+- **WHEN** el admin guarda un nuevo atributo de extensión
+- **THEN** la caché LDAP se purga (transient + stale)
 
 #### Scenario: Campo oculto cuando Extensión no está marcada
-- **WHEN** el checkbox "Extensión" dentro de "Campos a mostrar" no está marcado
-- **THEN** el input de Extension attribute no se muestra en la pestaña Campos
+- **WHEN** el checkbox "Extensión" no está marcado
+- **THEN** el input no se muestra
 
 #### Scenario: Campo se revela al marcar Extensión
-- **WHEN** el admin marca el checkbox "Extensión" dentro de "Campos a mostrar"
-- **THEN** el input de Extension attribute aparece inmediatamente debajo, dentro del mismo bloque, sin recargar la página
+- **WHEN** el admin marca "Extensión"
+- **THEN** el input aparece sin recargar la página
 
 #### Scenario: Valor guardado se conserva aunque el campo esté oculto
-- **WHEN** el admin desmarca "Extensión" (ocultando el input) pero ya tenía un `extension_attr` custom guardado, y guarda la pestaña sin volver a marcarlo
-- **THEN** el valor de `extension_attr` guardado previamente no se pierde ni se resetea a `ipPhone`
-
----
+- **WHEN** el admin desmarca "Extensión" teniendo un atributo custom guardado y guarda
+- **THEN** el atributo no se pierde ni se resetea a `ipPhone`
 
 ### Requirement: Lectura del campo extension desde LDAP
 El conector LDAP SHALL incluir el atributo configurado en `extension_attr` en cada búsqueda `ldap_search`. El nombre del atributo SHALL normalizarse a minúscula antes de usarse como clave de lectura en el array de entradas LDAP devuelto por `ldap_get_entries()`, dado que PHP normaliza todos los nombres de atributo a minúscula. El resultado SHALL mapearse al key `extension` en el array de usuario devuelto por `get_users()`. Si el atributo no existe en la entrada LDAP o está vacío, el valor SHALL ser una cadena vacía `''`.

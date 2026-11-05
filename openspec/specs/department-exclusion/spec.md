@@ -1,4 +1,7 @@
-## ADDED Requirements
+## Purpose
+Permitir excluir departamentos (y empleados sin departamento) del directorio público, descubriéndolos desde LDAP y aplicando la exclusión en el filtro de búsqueda.
+
+## Requirements
 
 ### Requirement: Descubrimiento de departamentos independiente de las exclusiones
 `LDAP_ED_Connector::get_departments()` SHALL ejecutar una búsqueda LDAP paginada que use el mismo filtro base que `get_users()` (`objectClass=person`, `mail=*`, `+exclude_disabled` si está activo) pero SHALL ignorar por completo `excluded_departments` y `exclude_no_department` al construir su filtro, de modo que siempre devuelva el universo completo de departamentos existentes, incluso los ya excluidos de la UI pública.
@@ -57,23 +60,28 @@ La configuración `exclude_no_department` (`'0'`/`'1'`) SHALL controlar, como un
 - **THEN** se asume `'0'` y los empleados sin departamento se siguen mostrando, igual que antes de este cambio
 
 ### Requirement: Exclusión aplicada en el filtro de búsqueda LDAP
-`LDAP_ED_Connector::get_users()` SHALL incorporar al filtro de búsqueda una cláusula `(!(department=<valor escapado>))` por cada valor en `excluded_departments`, y una cláusula `(department=*)` cuando `exclude_no_department` es `'1'`, de modo que los empleados excluidos nunca sean devueltos por el servidor LDAP ni lleguen al plugin.
+`LDAP_ED_Connector::get_users()` SHALL incorporar al filtro de búsqueda una cláusula `(!(<atributo de departamento>=<valor escapado>))` por cada valor en `excluded_departments`, y una cláusula `(<atributo de departamento>=*)` cuando `exclude_no_department` es `'1'`, de modo que los empleados excluidos nunca sean devueltos por el servidor LDAP. `<atributo de departamento>` SHALL ser el atributo configurado para el campo `department` (por defecto `department`). El descubrimiento de departamentos SHALL leer ese mismo atributo.
 
 #### Scenario: Departamento excluido no aparece en resultados
 - **WHEN** `excluded_departments` contiene `["RRHH"]` y se ejecuta `get_users()`
-- **THEN** ningún empleado con `department=RRHH` está presente en el array devuelto, ni en el conteo de `extract_departments()`, ni en el caché resultante
+- **THEN** ningún empleado con ese departamento está presente en el array devuelto ni en la caché
 
 #### Scenario: Exclusión de empleados sin departamento
 - **WHEN** `exclude_no_department` es `'1'`
-- **THEN** el filtro de búsqueda exige `(department=*)` y ningún empleado sin ese atributo aparece en los resultados
+- **THEN** el filtro exige el atributo de departamento configurado presente
 
 #### Scenario: Valor de departamento con caracteres especiales de filtro LDAP
 - **WHEN** un valor en `excluded_departments` contiene paréntesis, `*` o `\`
-- **THEN** el valor se escapa con `ldap_escape( $valor, '', LDAP_ESCAPE_FILTER )` antes de insertarse en el filtro, evitando sintaxis LDAP inválida o inyección
+- **THEN** el valor se escapa con `ldap_escape( $valor, '', LDAP_ESCAPE_FILTER )`
 
 #### Scenario: Sin exclusiones configuradas
 - **WHEN** `excluded_departments` está vacío y `exclude_no_department` es `'0'`
-- **THEN** el filtro de búsqueda es idéntico al comportamiento previo a este cambio
+- **THEN** el filtro de búsqueda es idéntico al comportamiento previo
+
+#### Scenario: Atributo de departamento personalizado
+- **GIVEN** el atributo de departamento es `departmentNumber` y `excluded_departments` contiene `["42"]`
+- **WHEN** se ejecuta `get_users()`
+- **THEN** el filtro contiene `(!(departmentNumber=42))`
 
 ### Requirement: Sanitización de las exclusiones al guardar settings
 `sanitize_settings()` SHALL sanitizar cada valor de `excluded_departments` con `sanitize_text_field()`, descartar valores vacíos y duplicados, y normalizar `exclude_no_department` a `'0'`/`'1'`. SHALL además limpiar la opción `ldap_ed_known_departments` cuando `server`, `bind_dn` o `base_ou` cambian respecto al valor previamente guardado.

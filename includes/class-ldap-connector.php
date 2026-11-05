@@ -14,6 +14,15 @@ class LDAP_ED_Connector {
 	/** @var array Plugin settings. */
 	private $settings;
 
+	/** @var array<string,string> Validated LDAP attribute name per field. */
+	private $attr_map;
+
+	/** @var string Validated objectClass selecting person entries. */
+	private $object_class;
+
+	/** @var string Validated "account disabled" filter clause ('' = none). */
+	private $disabled_filter;
+
 	/** @var resource|false LDAP connection handle. */
 	private $connection = false;
 
@@ -39,6 +48,18 @@ class LDAP_ED_Connector {
 		);
 
 		$this->settings = wp_parse_args( $settings, $defaults );
+
+		// Validated again here (not only at save time): the connector also receives raw,
+		// unsaved settings (e.g. connection-test previews), and attribute names are
+		// interpolated into search filters.
+		$this->attr_map        = ldap_ed_resolve_attr_map( $this->settings );
+		$this->object_class    = ldap_ed_sanitize_attr_name(
+			$this->settings['filter_object_class'] ?? '',
+			LDAP_ED_DEFAULT_OBJECT_CLASS
+		);
+		$this->disabled_filter = array_key_exists( 'filter_disabled', $this->settings )
+			? ldap_ed_sanitize_disabled_filter( $this->settings['filter_disabled'] )
+			: LDAP_ED_DEFAULT_DISABLED_FILTER;
 	}
 
 	/**
@@ -143,15 +164,19 @@ class LDAP_ED_Connector {
 	 * @return string
 	 */
 	private function build_person_filter( bool $apply_exclusions ): string {
-		$parts = array( '(objectClass=person)', '(mail=*)' );
+		$parts = array(
+			'(objectClass=' . $this->object_class . ')',
+			'(' . $this->attr_map['email'] . '=*)',
+		);
 
-		if ( '1' === (string) $this->settings['exclude_disabled'] ) {
-			$parts[] = '(!(userAccountControl:1.2.840.113556.1.4.803:=2))';
+		// An empty disabled-filter means "no such concept" (e.g. OpenLDAP): skip the clause.
+		if ( '1' === (string) $this->settings['exclude_disabled'] && '' !== $this->disabled_filter ) {
+			$parts[] = '(!(' . $this->disabled_filter . '))';
 		}
 
 		if ( $apply_exclusions ) {
 			if ( '1' === (string) ( $this->settings['exclude_no_department'] ?? '0' ) ) {
-				$parts[] = '(department=*)';
+				$parts[] = '(' . $this->attr_map['department'] . '=*)';
 			}
 
 			foreach ( (array) ( $this->settings['excluded_departments'] ?? array() ) as $excluded_dept ) {
@@ -159,7 +184,7 @@ class LDAP_ED_Connector {
 				if ( '' === $excluded_dept ) {
 					continue;
 				}
-				$parts[] = '(!(department=' . ldap_escape( $excluded_dept, '', LDAP_ESCAPE_FILTER ) . '))';
+				$parts[] = '(!(' . $this->attr_map['department'] . '=' . ldap_escape( $excluded_dept, '', LDAP_ESCAPE_FILTER ) . '))';
 			}
 		}
 
@@ -252,14 +277,10 @@ class LDAP_ED_Connector {
 
 		$filter = $this->build_person_filter( true );
 
-		$ext_attr = sanitize_text_field( $this->settings['extension_attr'] ?? 'ipPhone' );
-		if ( '' === $ext_attr ) {
-			$ext_attr = 'ipPhone';
-		}
 		// ldap_get_entries() normalizes all attribute names to lowercase in the returned array,
-		// so the lookup key must be lowercase regardless of what the admin configured.
-		$ext_attr_key = strtolower( $ext_attr );
-		$attributes   = array( 'cn', 'displayname', 'mail', 'title', 'department', 'telephonenumber', $ext_attr );
+		// so the lookup keys must be lowercase regardless of what the admin configured.
+		$keys       = array_map( array( $this, 'entry_key' ), $this->attr_map );
+		$attributes = array_values( array_unique( array_merge( array_values( $this->attr_map ), array( 'cn' ) ) ) );
 
 		$entries = $this->search_paged( $filter, $attributes );
 		if ( is_wp_error( $entries ) ) {
@@ -269,14 +290,14 @@ class LDAP_ED_Connector {
 		$users = array();
 		foreach ( $entries as $entry ) {
 			$users[] = array(
-				'name'       => $this->get_entry_value( $entry, 'displayname' )
+				'name'       => $this->get_entry_value( $entry, $keys['name'] )
 				                ?? $this->get_entry_value( $entry, 'cn' )
 				                ?? '',
-				'email'      => $this->get_entry_value( $entry, 'mail' ) ?? '',
-				'title'      => $this->get_entry_value( $entry, 'title' ) ?? '',
-				'department' => $this->get_entry_value( $entry, 'department' ) ?? '',
-				'phone'      => $this->get_entry_value( $entry, 'telephonenumber' ) ?? '',
-				'extension'  => $this->get_entry_value( $entry, $ext_attr_key ) ?? '',
+				'email'      => $this->get_entry_value( $entry, $keys['email'] ) ?? '',
+				'title'      => $this->get_entry_value( $entry, $keys['title'] ) ?? '',
+				'department' => $this->get_entry_value( $entry, $keys['department'] ) ?? '',
+				'phone'      => $this->get_entry_value( $entry, $keys['phone'] ) ?? '',
+				'extension'  => $this->get_entry_value( $entry, $keys['extension'] ) ?? '',
 			);
 		}
 
@@ -301,7 +322,7 @@ class LDAP_ED_Connector {
 		}
 
 		$filter  = $this->build_person_filter( false );
-		$entries = $this->search_paged( $filter, array( 'department' ) );
+		$entries = $this->search_paged( $filter, array( $this->attr_map['department'] ) );
 
 		if ( is_wp_error( $entries ) ) {
 			return $entries;
@@ -310,8 +331,9 @@ class LDAP_ED_Connector {
 		$counts              = array();
 		$no_department_count = 0;
 
+		$dept_key = $this->entry_key( $this->attr_map['department'] );
 		foreach ( $entries as $entry ) {
-			$dept = trim( (string) ( $this->get_entry_value( $entry, 'department' ) ?? '' ) );
+			$dept = trim( (string) ( $this->get_entry_value( $entry, $dept_key ) ?? '' ) );
 			if ( '' === $dept ) {
 				++$no_department_count;
 				continue;
@@ -360,6 +382,16 @@ class LDAP_ED_Connector {
 			'message' => sprintf( __( 'Connection successful. %d user(s) found.', 'ldap-staff-directory' ), count( $users ) ),
 			'count'   => count( $users ),
 		);
+	}
+
+	/**
+	 * Lowercase array key under which ldap_get_entries() exposes a requested attribute.
+	 *
+	 * @param string $attribute Attribute name as configured.
+	 * @return string
+	 */
+	private function entry_key( string $attribute ): string {
+		return strtolower( $attribute );
 	}
 
 	/**

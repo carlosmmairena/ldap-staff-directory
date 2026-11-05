@@ -104,8 +104,21 @@
 		} );
 
 		// ── Conditional Extension Attribute reveal ──────────────────────────
+		// The input stays in the DOM (hidden), so its saved value still submits.
 		$( '.ldap-ed-field-checkbox__input[data-field="extension"]' ).on( 'change', function () {
-			$( '#ldap-ed-extension-block' ).prop( 'hidden', ! this.checked );
+			$( '.ldap-ed-field-cell__attr[data-attr-for="extension"]' ).prop( 'hidden', ! this.checked );
+		} );
+
+		// ── Attribute templates (AD / OpenLDAP) ─────────────────────────────
+		// Only fills the inputs in the browser; nothing is saved until the admin saves the tab.
+		$( '.ldap-ed-attr-template' ).on( 'click', function () {
+			const $btn   = $( this );
+			const values = $btn.data( 'values' ) || {};
+			Object.keys( values ).forEach( function ( key ) {
+				$( '#ldap_ed_attr_' + key ).val( values[ key ] );
+			} );
+			$( '#ldap_ed_filter_object_class' ).val( $btn.attr( 'data-object-class' ) );
+			$( '#ldap_ed_filter_disabled' ).val( $btn.attr( 'data-disabled-filter' ) );
 		} );
 
 		// ── Help popovers ────────────────────────────────────────────────────

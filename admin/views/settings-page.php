@@ -153,6 +153,8 @@ $ldap_ed_tabs = array(
 				'ldap-ed-advanced-display',
 				function () {
 					$this->row( __( 'Cache TTL', 'ldap-staff-directory' ), 'ldap_ed_cache_ttl', array( $this, 'render_field_cache_ttl' ) );
+					$this->row( __( 'Person objectClass', 'ldap-staff-directory' ), 'ldap_ed_filter_object_class', array( $this, 'render_field_filter_object_class' ) );
+					$this->row( __( 'Disabled-account filter', 'ldap-staff-directory' ), 'ldap_ed_filter_disabled', array( $this, 'render_field_filter_disabled' ) );
 				}
 			);
 			?>

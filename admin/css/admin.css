@@ -232,28 +232,43 @@
 	font-size: 13px;
 }
 
-.ldap-ed-extension-block {
-	background: #f0f6fa;
-	border-radius: 4px;
-	padding: 12px 14px;
-	margin-bottom: 14px;
+.ldap-ed-attr-templates {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px;
+	margin-bottom: 12px;
 }
 
-.ldap-ed-extension-block[hidden] {
-	display: none;
-}
-
-.ldap-ed-extension-block__hint {
-	margin: 0 0 8px;
+.ldap-ed-attr-templates__label {
 	font-size: 12px;
 	color: #646970;
 }
 
-.ldap-ed-extension-block__label {
-	display: block;
-	font-weight: 600;
-	font-size: 13px;
-	margin-bottom: 5px;
+.ldap-ed-field-cell {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	min-width: 160px;
+}
+
+.ldap-ed-field-cell__attr[hidden] {
+	display: none;
+}
+
+.ldap-ed-attr-input {
+	width: 100%;
+	max-width: 220px;
+	font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+	font-size: 12px;
+}
+
+.ldap-ed-attr-warning {
+	margin: 8px 0 0;
+	padding: 8px 12px;
+	border-left: 4px solid #dba617;
+	background: #fcf9e8;
+	font-size: 12px;
 }
 
 /* ── Employees tab: departments ─────────────────────────────────────────── */

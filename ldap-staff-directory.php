@@ -3,7 +3,7 @@
  * Plugin Name: LDAP Staff Directory
  * Plugin URI:  https://wordpress.org/plugins/ldap-staff-directory/
  * Description: Connects to LDAP or LDAPS to display an employee directory from an OU. Supports Elementor, Beaver Builder and a native shortcode.
- * Version:     1.4.0
+ * Version:     1.5.0
  * Requires at least: 5.8
  * Requires PHP: 7.4
  * Author:      Carlos Mairena
@@ -18,7 +18,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Plugin constants.
-define( 'LDAP_ED_VERSION',     '1.4.0' );
+define( 'LDAP_ED_VERSION',     '1.5.0' );
 define( 'LDAP_ED_FILE',        __FILE__ );
 define( 'LDAP_ED_DIR',         plugin_dir_path( __FILE__ ) );
 define( 'LDAP_ED_URL',         plugin_dir_url( __FILE__ ) );
@@ -135,6 +135,123 @@ function ldap_ed_split_server_scheme( string $raw_server ): array {
 	return array(
 		'scheme' => null,
 		'domain' => $value,
+	);
+}
+
+// -------------------------------------------------------------------------
+// LDAP attribute mapping helpers (added 1.5.0)
+// -------------------------------------------------------------------------
+
+/**
+ * Default LDAP attribute name for each displayable field (Active Directory schema).
+ *
+ * Single source of truth: used by the connector, the admin UI and the AD template.
+ *
+ * @return array<string,string>
+ */
+function ldap_ed_default_attr_map(): array {
+	return array(
+		'name'       => 'displayName',
+		'email'      => 'mail',
+		'title'      => 'title',
+		'department' => 'department',
+		'phone'      => 'telephoneNumber',
+		'extension'  => 'ipPhone',
+	);
+}
+
+/** Default objectClass used to select person entries. */
+define( 'LDAP_ED_DEFAULT_OBJECT_CLASS', 'person' );
+
+/** Default "account disabled" filter clause (Active Directory userAccountControl bit 2). */
+define( 'LDAP_ED_DEFAULT_DISABLED_FILTER', 'userAccountControl:1.2.840.113556.1.4.803:=2' );
+
+/**
+ * Validates an LDAP attribute name (with optional ;options) before it is interpolated into
+ * a search filter or attribute list. Names are not protected by ldap_escape(), so this is
+ * the only guard against filter injection through the name.
+ *
+ * @param mixed  $value   Raw value.
+ * @param string $default Returned when the value is empty or invalid.
+ * @return string
+ */
+function ldap_ed_sanitize_attr_name( $value, string $default ): string {
+	$value = sanitize_text_field( (string) $value );
+	if ( preg_match( '/^[A-Za-z][A-Za-z0-9-]*(;[A-Za-z0-9-]+)*$/', $value ) ) {
+		return $value;
+	}
+	return $default;
+}
+
+/**
+ * Validates the "account disabled" filter clause, e.g. `userAccountControl:1.2.840.113556.1.4.803:=2`.
+ * An empty value is valid and means "no disabled-account filter".
+ *
+ * @param mixed $value Raw value.
+ * @return string Valid clause, '' for none, or the AD default when invalid.
+ */
+function ldap_ed_sanitize_disabled_filter( $value ): string {
+	$value = sanitize_text_field( (string) $value );
+	if ( '' === $value ) {
+		return '';
+	}
+	if ( preg_match( '/^[A-Za-z][A-Za-z0-9-]*(:[0-9.]+)?:?=[A-Za-z0-9]+$/', $value ) ) {
+		return $value;
+	}
+	return LDAP_ED_DEFAULT_DISABLED_FILTER;
+}
+
+/**
+ * Resolves the effective, validated attribute map from raw settings.
+ *
+ * Falls back per key to the defaults. For installs saved before 1.5.0 the legacy
+ * `extension_attr` is honored until the Fields tab is saved again.
+ *
+ * @param array $settings Settings from get_option().
+ * @return array<string,string>
+ */
+function ldap_ed_resolve_attr_map( array $settings ): array {
+	$defaults = ldap_ed_default_attr_map();
+	$saved    = isset( $settings['attr_map'] ) && is_array( $settings['attr_map'] ) ? $settings['attr_map'] : array();
+
+	if ( ! isset( $saved['extension'] ) && ! empty( $settings['extension_attr'] ) ) {
+		$saved['extension'] = $settings['extension_attr'];
+	}
+
+	$map = array();
+	foreach ( $defaults as $key => $default ) {
+		$map[ $key ] = ldap_ed_sanitize_attr_name( $saved[ $key ] ?? '', $default );
+	}
+	return $map;
+}
+
+/**
+ * Sanitizes the attribute mapping fields (attr_map, filter_object_class, filter_disabled)
+ * from raw input. Missing input keys keep the previously saved value.
+ *
+ * @param array $input    Raw input.
+ * @param array $existing Currently saved settings.
+ * @return array{attr_map:array<string,string>,filter_object_class:string,filter_disabled:string}
+ */
+function ldap_ed_sanitize_attr_fields( array $input, array $existing ): array {
+	$current = ldap_ed_resolve_attr_map( $existing );
+	$raw_map = isset( $input['attr_map'] ) && is_array( $input['attr_map'] ) ? $input['attr_map'] : array();
+	$map     = array();
+	foreach ( ldap_ed_default_attr_map() as $key => $default ) {
+		$map[ $key ] = array_key_exists( $key, $raw_map )
+			? ldap_ed_sanitize_attr_name( $raw_map[ $key ], $default )
+			: $current[ $key ];
+	}
+
+	return array(
+		'attr_map'            => $map,
+		'filter_object_class' => ldap_ed_sanitize_attr_name(
+			$input['filter_object_class'] ?? ( $existing['filter_object_class'] ?? '' ),
+			LDAP_ED_DEFAULT_OBJECT_CLASS
+		),
+		'filter_disabled'     => array_key_exists( 'filter_disabled', $input )
+			? ldap_ed_sanitize_disabled_filter( $input['filter_disabled'] )
+			: ldap_ed_sanitize_disabled_filter( $existing['filter_disabled'] ?? LDAP_ED_DEFAULT_DISABLED_FILTER ),
 	);
 }
 

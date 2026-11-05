@@ -1,4 +1,7 @@
-## ADDED Requirements
+## Purpose
+Organizar la página de ajustes del plugin en pestañas persistentes (Conexión, Empleados, Campos) con guardado y purga de caché independientes por pestaña.
+
+## Requirements
 
 ### Requirement: Navegación por pestañas persistentes
 La página de settings SHALL organizar sus campos en 3 pestañas persistentes — "Conexión", "Empleados", "Campos" — navegables libremente en cualquier orden, no como un asistente secuencial. Cada pestaña SHALL permanecer accesible en cualquier momento, incluso después de que las demás hayan sido guardadas.
@@ -27,15 +30,19 @@ Cada pestaña SHALL tener su propio formulario y botón de guardado. Al enviarse
 ---
 
 ### Requirement: Reagrupación de campos por pregunta que responden
-El campo `port` SHALL ser un campo principal (no colapsado) de la pestaña Conexión. El campo `exclude_disabled` SHALL ser un campo principal de la pestaña Empleados. El acordeón "Configuración avanzada" de Conexión SHALL contener únicamente `verify_ssl` y `ca_cert`.
+El campo `port` SHALL ser un campo principal de la pestaña Conexión. El campo `exclude_disabled` SHALL ser un campo principal de la pestaña Empleados. El acordeón "Configuración avanzada" de Conexión SHALL contener únicamente `verify_ssl` y `ca_cert`. La pestaña Campos SHALL contener el mapeo de atributos por campo y un acordeón "Configuración avanzada" con los atributos de filtro.
 
 #### Scenario: Port visible sin expandir avanzado
 - **WHEN** el admin abre la pestaña Conexión
-- **THEN** el campo Port es visible sin necesidad de expandir "Configuración avanzada"
+- **THEN** el campo Port es visible sin expandir "Configuración avanzada"
 
 #### Scenario: Exclude Disabled vive en Empleados
 - **WHEN** el admin abre la pestaña Empleados
-- **THEN** el checkbox "Excluir cuentas deshabilitadas" aparece junto a los demás filtros de empleados, no en la pestaña Conexión
+- **THEN** el checkbox "Excluir cuentas deshabilitadas" aparece junto a los demás filtros de empleados
+
+#### Scenario: Atributos de filtro en Campos
+- **WHEN** el admin abre la pestaña Campos y expande "Configuración avanzada"
+- **THEN** ve los atributos de filtro (email, objectClass, deshabilitado)
 
 ---
 
@@ -58,16 +65,16 @@ Cuando `maybe_show_salt_rotation_notice()` detecta que las claves de seguridad d
 ---
 
 ### Requirement: Purga de caché escopeada por pestaña
-Guardar la pestaña Conexión o la pestaña Empleados SHALL purgar la caché (transient + stale), igual que el comportamiento actual. Guardar la pestaña Campos SHALL purgar la caché únicamente cuando `extension_attr` cambió; el resto de los campos de Campos (`fields`, `per_page`, `enable_search`, `department_order`, `cache_ttl`) NO SHALL disparar una purga de caché.
+Guardar la pestaña Conexión o Empleados SHALL purgar la caché (transient + stale). Guardar la pestaña Campos SHALL purgar la caché únicamente cuando cambió algún atributo del mapeo o de los filtros; el resto de los campos de Campos (`fields`, `per_page`, `enable_search`, `department_order`, `cache_ttl`) NO SHALL disparar purga.
 
 #### Scenario: Guardar Conexión purga caché
 - **WHEN** el admin guarda la pestaña Conexión
-- **THEN** la caché LDAP se purga igual que en el comportamiento actual
+- **THEN** la caché LDAP se purga
 
 #### Scenario: Guardar Campos sin cambiar extension_attr no purga
-- **WHEN** el admin guarda la pestaña Campos habiendo cambiado solo `per_page`
-- **THEN** la caché LDAP no se purga ni se vacía
+- **WHEN** el admin guarda Campos habiendo cambiado solo `per_page`
+- **THEN** la caché no se purga
 
 #### Scenario: Guardar Campos cambiando extension_attr sí purga
-- **WHEN** el admin guarda la pestaña Campos habiendo cambiado `extension_attr`
-- **THEN** la caché LDAP se purga para reflejar el nuevo atributo
+- **WHEN** el admin guarda Campos habiendo cambiado cualquier atributo de campo o de filtro
+- **THEN** la caché se purga
